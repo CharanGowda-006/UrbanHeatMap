@@ -1,3 +1,4 @@
+/// <reference types="google.maps" />
 import { useEffect, useMemo, useRef, useState } from "react";
 import { loadGoogleMaps } from "@/lib/google-maps-loader";
 import { ALL_NODES, RVCE_NODE, aqiCategory, aqiColor, generateFakeReading, type SensorNode } from "@/lib/nodes";

@@ -1,3 +1,4 @@
+/// <reference types="google.maps" />
 // Singleton loader for Google Maps JS API
 let loadPromise: Promise<typeof google> | null = null;
 
