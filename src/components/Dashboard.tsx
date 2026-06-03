@@ -142,13 +142,15 @@ export function Dashboard() {
                 key={mode}
                 onClick={() => setSelectedMode(mode)}
                 className={`text-left rounded-2xl border p-5 transition-all ${
-                  active
-                    ? "border-transparent shadow-lg ring-2"
-                    : "border-border bg-white hover:shadow-md"
+                  active ? "shadow-lg" : "border-border bg-white hover:shadow-md"
                 }`}
                 style={
                   active
-                    ? { ringColor: ROUTE_COLORS[mode], background: `linear-gradient(135deg, ${ROUTE_COLORS[mode]}10, white)` } as React.CSSProperties
+                    ? {
+                        borderColor: ROUTE_COLORS[mode],
+                        boxShadow: `0 0 0 2px ${ROUTE_COLORS[mode]}40, 0 10px 25px -10px ${ROUTE_COLORS[mode]}60`,
+                        background: `linear-gradient(135deg, ${ROUTE_COLORS[mode]}10, white)`,
+                      }
                     : undefined
                 }
               >
