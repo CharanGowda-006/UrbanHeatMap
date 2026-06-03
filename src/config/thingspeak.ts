@@ -15,9 +15,9 @@
  */
 export const THINGSPEAK_CONFIG = {
   // 🔧 REPLACE with your channel ID
-  channelId: "2009975",
+  channelId: "3398134",
   // Leave empty "" if your channel is public
-  readApiKey: "",
+  readApiKey: "9M21B1XQ04OANHG0",
   // Which ThingSpeak field maps to which metric
   fieldMap: {
     temperature: "field1",

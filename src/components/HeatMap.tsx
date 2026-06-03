@@ -1,9 +1,19 @@
 /// <reference types="google.maps" />
 import { useEffect, useRef, useState } from "react";
-import { loadGoogleMaps } from "@/lib/google-maps-loader";
 import { ALL_NODES, RVCE_NODE, aqiCategory, aqiColor, type SensorNode } from "@/lib/nodes";
 import { useReadings, type NodeReading } from "@/lib/readings-store";
 import { Maximize2, Minimize2 } from "lucide-react";
+import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from "react-leaflet";
+import L from "leaflet";
+import "leaflet/dist/leaflet.css";
+
+// Fix generic Leaflet icon missing issues in React
+delete (L.Icon.Default.prototype as any)._getIconUrl;
+L.Icon.Default.mergeOptions({
+  iconRetinaUrl: "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon-2x.png",
+  iconUrl: "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon.png",
+  shadowUrl: "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png",
+});
 
 function buildInfoHtml(node: SensorNode, r: NodeReading) {
   const color = aqiColor(r.aqi);
@@ -44,107 +54,91 @@ type Props = {
   floating?: boolean;
 };
 
+// Component to dynamically fit bounds of route polylines
+function FitBounds({ routes }: { routes: Props["routes"] }) {
+  const map = useMap();
+  useEffect(() => {
+    if (routes && routes.length > 0 && routes[0].nodes.length >= 2) {
+      const bounds = L.latLngBounds([]);
+      for (const r of routes) {
+        for (const n of r.nodes) {
+          bounds.extend([n.lat, n.lng]);
+        }
+      }
+      map.fitBounds(bounds, { padding: [50, 50] });
+    }
+  }, [routes, map]);
+  return null;
+}
+
 export function HeatMap({ routes = [], highlightedNodeIds = [], floating = false }: Props) {
-  const mapEl = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<google.maps.Map | null>(null);
-  const infoRef = useRef<google.maps.InfoWindow | null>(null);
-  const markersRef = useRef<Record<string, google.maps.Marker>>({});
-  const polylinesRef = useRef<google.maps.Polyline[]>([]);
   const readings = useReadings();
-  const readingsRef = useRef(readings);
-  readingsRef.current = readings;
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(!floating);
 
-  useEffect(() => {
-    let cancelled = false;
-    loadGoogleMaps()
-      .then((g) => {
-        if (cancelled || !mapEl.current) return;
-        mapRef.current = new g.maps.Map(mapEl.current, {
-          center: { lat: 12.9716, lng: 77.5946 },
-          zoom: floating ? 10 : 11,
-          mapTypeControl: !floating,
-          streetViewControl: false,
-          fullscreenControl: false,
-          gestureHandling: "greedy",
-          zoomControl: true,
+  const hiSet = new Set(highlightedNodeIds);
+
+  const MapContent = (
+    <MapContainer
+      center={[12.9716, 77.5946]}
+      zoom={floating ? 10 : 11}
+      zoomControl={true}
+      scrollWheelZoom={!floating}
+      className="absolute inset-0 h-full w-full z-0"
+    >
+      <TileLayer
+        url="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
+        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+      />
+
+      {ALL_NODES.map((node) => {
+        const r = readings[node.id];
+        const color = aqiColor(r?.aqi ?? null);
+        const isHighlighted = hiSet.has(node.id);
+        
+        const size = isHighlighted ? 24 : node.isReal ? 20 : 14;
+        const borderWidth = isHighlighted ? 4 : node.isReal ? 3 : 2;
+        const borderColor = isHighlighted ? "#2563eb" : node.isReal ? "#0f172a" : "#ffffff";
+        const zIndexOffset = isHighlighted ? 2000 : node.isReal ? 1000 : 1;
+
+        const customMarkerIcon = L.divIcon({
+          html: `<div style="
+            width: ${size}px; height: ${size}px;
+            background-color: ${color};
+            border: ${borderWidth}px solid ${borderColor};
+            border-radius: 50%;
+            opacity: 0.95;
+            box-sizing: border-box;
+          "></div>`,
+          className: "",
+          iconSize: [size, size],
+          iconAnchor: [size / 2, size / 2],
         });
-        infoRef.current = new g.maps.InfoWindow();
-      })
-      .catch((e) => setLoadError(e.message));
-    return () => { cancelled = true; };
-  }, [floating]);
 
-  // markers
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !window.google) return;
-    const g = window.google;
-    const hi = new Set(highlightedNodeIds);
+        return (
+          <Marker
+            key={node.id}
+            position={[node.lat, node.lng]}
+            icon={customMarkerIcon}
+            zIndexOffset={zIndexOffset}
+          >
+            <Popup>
+              <div dangerouslySetInnerHTML={{ __html: buildInfoHtml(node, r) }} />
+            </Popup>
+          </Marker>
+        );
+      })}
 
-    for (const node of ALL_NODES) {
-      const r = readings[node.id];
-      const color = aqiColor(r?.aqi ?? null);
-      const highlighted = hi.has(node.id);
-      let marker = markersRef.current[node.id];
-      const icon: google.maps.Symbol = {
-        path: g.maps.SymbolPath.CIRCLE,
-        scale: highlighted ? 16 : node.isReal ? 13 : 9,
-        fillColor: color,
-        fillOpacity: 0.95,
-        strokeColor: highlighted ? "#2563eb" : node.isReal ? "#0f172a" : "#ffffff",
-        strokeWeight: highlighted ? 4 : node.isReal ? 3 : 2,
-      };
-      if (!marker) {
-        marker = new g.maps.Marker({
-          map,
-          position: { lat: node.lat, lng: node.lng },
-          title: node.name,
-          icon,
-          zIndex: highlighted ? 2000 : node.isReal ? 1000 : 1,
-        });
-        const open = () => {
-          const cur = readingsRef.current[node.id];
-          infoRef.current?.setContent(buildInfoHtml(node, cur));
-          infoRef.current?.open({ map, anchor: marker! });
-        };
-        marker.addListener("mouseover", open);
-        marker.addListener("click", open);
-        markersRef.current[node.id] = marker;
-      } else {
-        marker.setIcon(icon);
-        marker.setZIndex(highlighted ? 2000 : node.isReal ? 1000 : 1);
-      }
-    }
-  }, [readings, highlightedNodeIds]);
+      {routes.map((route, i) => (
+        <Polyline
+          key={i}
+          positions={route.nodes.map((n) => [n.lat, n.lng])}
+          pathOptions={{ color: route.color, weight: 5, opacity: 0.9 }}
+        />
+      ))}
 
-  // polylines
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !window.google) return;
-    const g = window.google;
-    for (const p of polylinesRef.current) p.setMap(null);
-    polylinesRef.current = [];
-    for (const route of routes) {
-      if (route.nodes.length < 2) continue;
-      const line = new g.maps.Polyline({
-        path: route.nodes.map((n) => ({ lat: n.lat, lng: n.lng })),
-        geodesic: true,
-        strokeColor: route.color,
-        strokeOpacity: 0.9,
-        strokeWeight: 5,
-        map,
-      });
-      polylinesRef.current.push(line);
-    }
-    // fit bounds if a route is shown
-    if (routes.length && routes[0].nodes.length >= 2) {
-      const bounds = new g.maps.LatLngBounds();
-      for (const r of routes) for (const n of r.nodes) bounds.extend({ lat: n.lat, lng: n.lng });
-      map.fitBounds(bounds, 60);
-    }
-  }, [routes]);
+      <FitBounds routes={routes} />
+    </MapContainer>
+  );
 
   if (floating) {
     return (
@@ -169,12 +163,7 @@ export function HeatMap({ routes = [], highlightedNodeIds = [], floating = false
           </button>
         </div>
         <div className="relative h-[calc(100%-44px)] w-full">
-          <div ref={mapEl} className="absolute inset-0" />
-          {loadError && (
-            <div className="absolute inset-0 flex items-center justify-center bg-background/90 p-4 text-center text-xs text-destructive">
-              {loadError}
-            </div>
-          )}
+          {MapContent}
         </div>
       </div>
     );
@@ -182,14 +171,7 @@ export function HeatMap({ routes = [], highlightedNodeIds = [], floating = false
 
   return (
     <div className="relative h-full w-full">
-      <div ref={mapEl} className="absolute inset-0" />
-      {loadError && (
-        <div className="absolute inset-0 flex items-center justify-center bg-background/90">
-          <div className="max-w-md rounded-lg border border-destructive/30 bg-card p-6 text-center">
-            <p className="text-sm text-destructive">{loadError}</p>
-          </div>
-        </div>
-      )}
+      {MapContent}
     </div>
   );
 }
