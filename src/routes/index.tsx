@@ -1,19 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { HeatMap } from "@/components/HeatMap";
+import { Dashboard } from "@/components/Dashboard";
 
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Bengaluru Urban Heat & AQI Map" },
+      { title: "AirRoute — Health-Aware Navigation for Bengaluru" },
       {
         name: "description",
         content:
-          "Live IoT-driven urban heat & air quality map of Bengaluru. Real-time data from RVCE sensor node via ThingSpeak.",
-      },
-      { property: "og:title", content: "Bengaluru Urban Heat & AQI Map" },
-      {
-        property: "og:description",
-        content: "Live IoT-driven urban heat & air quality map of Bengaluru.",
+          "Smart routing across Bengaluru that minimises AQI and heat exposure. Live IoT data from RVCE.",
       },
     ],
   }),
@@ -21,5 +16,5 @@ export const Route = createFileRoute("/")({
 });
 
 function Index() {
-  return <HeatMap />;
+  return <Dashboard />;
 }
