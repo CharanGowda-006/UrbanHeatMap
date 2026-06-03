@@ -1,18 +1,9 @@
 /// <reference types="google.maps" />
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { loadGoogleMaps } from "@/lib/google-maps-loader";
-import { ALL_NODES, RVCE_NODE, aqiCategory, aqiColor, generateFakeReading, type SensorNode } from "@/lib/nodes";
-import { fetchLatestReading, type LiveReading } from "@/lib/thingspeak";
-import { THINGSPEAK_CONFIG } from "@/config/thingspeak";
-
-type NodeReading = {
-  aqi: number | null;
-  temperature: number | null;
-  humidity: number | null;
-  updatedAt?: string | null;
-  source: "live" | "simulated" | "loading" | "error";
-  error?: string;
-};
+import { ALL_NODES, RVCE_NODE, aqiCategory, aqiColor, type SensorNode } from "@/lib/nodes";
+import { useReadings, type NodeReading } from "@/lib/readings-store";
+import { Maximize2, Minimize2 } from "lucide-react";
 
 function buildInfoHtml(node: SensorNode, r: NodeReading) {
   const color = aqiColor(r.aqi);
@@ -20,9 +11,6 @@ function buildInfoHtml(node: SensorNode, r: NodeReading) {
   const badge = node.isReal
     ? `<span style="background:#16a34a;color:white;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600">LIVE • RVCE</span>`
     : `<span style="background:#475569;color:white;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600">SIMULATED</span>`;
-  const stale = r.source === "error"
-    ? `<div style="color:#dc2626;font-size:11px;margin-top:6px">⚠ ${r.error ?? "Fetch failed"}</div>`
-    : "";
   const ts = r.updatedAt ? new Date(r.updatedAt).toLocaleTimeString() : "—";
   return `
     <div style="font-family:system-ui,sans-serif;min-width:220px;padding:4px 2px">
@@ -46,26 +34,27 @@ function buildInfoHtml(node: SensorNode, r: NodeReading) {
         <span>${node.lat.toFixed(4)}, ${node.lng.toFixed(4)}</span>
         <span>Updated ${ts}</span>
       </div>
-      ${stale}
     </div>
   `;
 }
 
-export function HeatMap() {
+type Props = {
+  routes?: { color: string; nodes: SensorNode[]; label: string }[];
+  highlightedNodeIds?: string[];
+  floating?: boolean;
+};
+
+export function HeatMap({ routes = [], highlightedNodeIds = [], floating = false }: Props) {
   const mapEl = useRef<HTMLDivElement>(null);
   const mapRef = useRef<google.maps.Map | null>(null);
   const infoRef = useRef<google.maps.InfoWindow | null>(null);
   const markersRef = useRef<Record<string, google.maps.Marker>>({});
-  const [readings, setReadings] = useState<Record<string, NodeReading>>(() => {
-    const init: Record<string, NodeReading> = {};
-    for (const n of ALL_NODES) {
-      init[n.id] = n.isReal
-        ? { aqi: null, temperature: null, humidity: null, source: "loading" }
-        : { ...generateFakeReading(n.id), source: "simulated" };
-    }
-    return init;
-  });
+  const polylinesRef = useRef<google.maps.Polyline[]>([]);
+  const readings = useReadings();
+  const readingsRef = useRef(readings);
+  readingsRef.current = readings;
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(!floating);
 
   useEffect(() => {
     let cancelled = false;
@@ -74,75 +63,38 @@ export function HeatMap() {
         if (cancelled || !mapEl.current) return;
         mapRef.current = new g.maps.Map(mapEl.current, {
           center: { lat: 12.9716, lng: 77.5946 },
-          zoom: 11,
-          mapTypeControl: true,
+          zoom: floating ? 10 : 11,
+          mapTypeControl: !floating,
           streetViewControl: false,
-          fullscreenControl: true,
+          fullscreenControl: false,
           gestureHandling: "greedy",
+          zoomControl: true,
         });
         infoRef.current = new g.maps.InfoWindow();
       })
       .catch((e) => setLoadError(e.message));
     return () => { cancelled = true; };
-  }, []);
+  }, [floating]);
 
-  useEffect(() => {
-    let alive = true;
-    const tick = async () => {
-      try {
-        const r: LiveReading = await fetchLatestReading();
-        if (!alive) return;
-        setReadings((prev) => ({
-          ...prev,
-          [RVCE_NODE.id]: { ...r, source: "live" },
-        }));
-      } catch (e) {
-        if (!alive) return;
-        setReadings((prev) => ({
-          ...prev,
-          [RVCE_NODE.id]: {
-            ...generateFakeReading(RVCE_NODE.id),
-            source: "error",
-            error: (e as Error).message + " (showing demo data)",
-          },
-        }));
-      }
-    };
-    tick();
-    const id = setInterval(tick, THINGSPEAK_CONFIG.pollIntervalMs);
-    return () => { alive = false; clearInterval(id); };
-  }, []);
-
-  useEffect(() => {
-    const id = setInterval(() => {
-      setReadings((prev) => {
-        const next = { ...prev };
-        for (const n of ALL_NODES) {
-          if (n.isReal) continue;
-          next[n.id] = { ...generateFakeReading(n.id), source: "simulated" };
-        }
-        return next;
-      });
-    }, 20000);
-    return () => clearInterval(id);
-  }, []);
-
+  // markers
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !window.google) return;
     const g = window.google;
+    const hi = new Set(highlightedNodeIds);
 
     for (const node of ALL_NODES) {
       const r = readings[node.id];
       const color = aqiColor(r?.aqi ?? null);
+      const highlighted = hi.has(node.id);
       let marker = markersRef.current[node.id];
       const icon: google.maps.Symbol = {
         path: g.maps.SymbolPath.CIRCLE,
-        scale: node.isReal ? 14 : 10,
+        scale: highlighted ? 16 : node.isReal ? 13 : 9,
         fillColor: color,
         fillOpacity: 0.95,
-        strokeColor: node.isReal ? "#0f172a" : "#ffffff",
-        strokeWeight: node.isReal ? 3 : 2,
+        strokeColor: highlighted ? "#2563eb" : node.isReal ? "#0f172a" : "#ffffff",
+        strokeWeight: highlighted ? 4 : node.isReal ? 3 : 2,
       };
       if (!marker) {
         marker = new g.maps.Marker({
@@ -150,8 +102,7 @@ export function HeatMap() {
           position: { lat: node.lat, lng: node.lng },
           title: node.name,
           icon,
-          zIndex: node.isReal ? 1000 : 1,
-          animation: node.isReal ? g.maps.Animation.DROP : undefined,
+          zIndex: highlighted ? 2000 : node.isReal ? 1000 : 1,
         });
         const open = () => {
           const cur = readingsRef.current[node.id];
@@ -163,92 +114,82 @@ export function HeatMap() {
         markersRef.current[node.id] = marker;
       } else {
         marker.setIcon(icon);
+        marker.setZIndex(highlighted ? 2000 : node.isReal ? 1000 : 1);
       }
     }
-  }, [readings]);
+  }, [readings, highlightedNodeIds]);
 
-  const readingsRef = useRef(readings);
-  readingsRef.current = readings;
+  // polylines
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !window.google) return;
+    const g = window.google;
+    for (const p of polylinesRef.current) p.setMap(null);
+    polylinesRef.current = [];
+    for (const route of routes) {
+      if (route.nodes.length < 2) continue;
+      const line = new g.maps.Polyline({
+        path: route.nodes.map((n) => ({ lat: n.lat, lng: n.lng })),
+        geodesic: true,
+        strokeColor: route.color,
+        strokeOpacity: 0.9,
+        strokeWeight: 5,
+        map,
+      });
+      polylinesRef.current.push(line);
+    }
+    // fit bounds if a route is shown
+    if (routes.length && routes[0].nodes.length >= 2) {
+      const bounds = new g.maps.LatLngBounds();
+      for (const r of routes) for (const n of r.nodes) bounds.extend({ lat: n.lat, lng: n.lng });
+      map.fitBounds(bounds, 60);
+    }
+  }, [routes]);
 
-  const rvceReading = readings[RVCE_NODE.id];
+  if (floating) {
+    return (
+      <div
+        className={`fixed bottom-4 right-4 z-50 rounded-2xl border border-border bg-card shadow-2xl overflow-hidden transition-all ${
+          expanded ? "h-[70vh] w-[55vw] max-w-[820px]" : "h-72 w-96"
+        }`}
+      >
+        <div className="flex items-center justify-between border-b border-border bg-card/95 px-3 py-2 backdrop-blur">
+          <div>
+            <div className="text-xs font-semibold text-foreground">Live Bengaluru Heat Map</div>
+            <div className="text-[10px] text-muted-foreground">
+              {ALL_NODES.length} nodes · RVCE live via ThingSpeak
+            </div>
+          </div>
+          <button
+            onClick={() => setExpanded((v) => !v)}
+            className="rounded-md p-1.5 hover:bg-accent"
+            aria-label={expanded ? "Minimise" : "Expand"}
+          >
+            {expanded ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+          </button>
+        </div>
+        <div className="relative h-[calc(100%-44px)] w-full">
+          <div ref={mapEl} className="absolute inset-0" />
+          {loadError && (
+            <div className="absolute inset-0 flex items-center justify-center bg-background/90 p-4 text-center text-xs text-destructive">
+              {loadError}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="relative h-screen w-screen">
+    <div className="relative h-full w-full">
       <div ref={mapEl} className="absolute inset-0" />
       {loadError && (
         <div className="absolute inset-0 flex items-center justify-center bg-background/90">
           <div className="max-w-md rounded-lg border border-destructive/30 bg-card p-6 text-center">
-            <h2 className="font-semibold text-destructive">Map failed to load</h2>
-            <p className="mt-2 text-sm text-muted-foreground">{loadError}</p>
+            <p className="text-sm text-destructive">{loadError}</p>
           </div>
         </div>
       )}
-
-      <div className="pointer-events-none absolute left-4 top-4 right-4 flex flex-wrap items-start justify-between gap-3">
-        <div className="pointer-events-auto rounded-xl bg-card/95 px-4 py-3 shadow-lg backdrop-blur">
-          <h1 className="text-lg font-bold text-foreground">Bengaluru Urban Heat & AQI Map</h1>
-          <p className="text-xs text-muted-foreground">
-            IoT-driven sensor network · Live data from RVCE node via ThingSpeak
-          </p>
-        </div>
-        <LiveBadge reading={rvceReading} />
-      </div>
-
-      <div className="absolute bottom-4 left-4 rounded-xl bg-card/95 p-3 shadow-lg backdrop-blur">
-        <div className="mb-2 text-xs font-semibold text-foreground">AQI Scale</div>
-        <div className="space-y-1 text-xs">
-          {[
-            { c: "#10b981", l: "0–50 Good" },
-            { c: "#eab308", l: "51–100 Moderate" },
-            { c: "#f97316", l: "101–150 Sensitive" },
-            { c: "#ef4444", l: "151–200 Unhealthy" },
-            { c: "#a21caf", l: "201–300 Very Unhealthy" },
-            { c: "#7f1d1d", l: "300+ Hazardous" },
-          ].map((x) => (
-            <div key={x.l} className="flex items-center gap-2">
-              <span className="h-3 w-3 rounded-full" style={{ background: x.c }} />
-              <span className="text-muted-foreground">{x.l}</span>
-            </div>
-          ))}
-        </div>
-        <div className="mt-3 border-t pt-2 text-xs text-muted-foreground">
-          <div className="flex items-center gap-2">
-            <span className="h-3 w-3 rounded-full border-2 border-foreground bg-emerald-500" />
-            <span>Real node (RVCE)</span>
-          </div>
-          <div className="mt-1 flex items-center gap-2">
-            <span className="h-2.5 w-2.5 rounded-full border border-white bg-orange-500" />
-            <span>Simulated node</span>
-          </div>
-        </div>
-      </div>
-
-      <div className="absolute bottom-4 right-4 rounded-xl bg-card/95 px-3 py-2 text-xs text-muted-foreground shadow-lg backdrop-blur">
-        Hover a node to view AQI, temperature & humidity
-      </div>
     </div>
   );
 }
-
-function LiveBadge({ reading }: { reading: NodeReading | undefined }) {
-  const ok = reading?.source === "live";
-  const loading = reading?.source === "loading";
-  return (
-    <div className="pointer-events-auto flex items-center gap-2 rounded-xl bg-card/95 px-3 py-2 shadow-lg backdrop-blur">
-      <span
-        className={`h-2.5 w-2.5 rounded-full ${
-          ok ? "animate-pulse bg-emerald-500" : loading ? "bg-amber-500" : "bg-rose-500"
-        }`}
-      />
-      <span className="text-xs font-medium text-foreground">
-        {ok
-          ? `RVCE Live · ${reading?.temperature ?? "—"}°C · AQI ${reading?.aqi ?? "—"}`
-          : loading
-          ? "Connecting to ThingSpeak…"
-          : "ThingSpeak offline — demo data"}
-      </span>
-    </div>
-  );
-}
-
-void useMemo;
